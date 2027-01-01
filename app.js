@@ -21,7 +21,7 @@ const CHUNK = 12;          // maks linjer per kall til Claude
 
 /* ---------- Lagring ---------- */
 
-const DEFAULT_SETTINGS = { apiKey: '', model: MODELS[0].id, lang: 'no', slow: false, voice: '' };
+const DEFAULT_SETTINGS = { apiKey: '', model: MODELS[0].id, lang: 'no', showTr: true };
 
 function loadState() {
   try {
@@ -85,7 +85,6 @@ const ICONS = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.8H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.8 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  speaker: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   note: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
 };
@@ -394,73 +393,6 @@ function refreshSong(song) {
   if (location.hash === `#/song/${song.id}`) render(true);
 }
 
-/* ---------- Opplesning (Web Speech API) ---------- */
-
-const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
-let frVoices = [];
-let utterances = []; // holder på referansene, ellers kan Safari kutte opplesningen
-
-function loadVoices() {
-  frVoices = speechSynthesis.getVoices().filter((v) => /^fr([-_]|$)/i.test(v.lang));
-}
-if (canSpeak) {
-  loadVoices();
-  if (speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', loadVoices);
-}
-
-function pickVoice() {
-  if (!frVoices.length) loadVoices();
-  const chosen = frVoices.find((v) => v.voiceURI === state.settings.voice);
-  if (chosen) return chosen;
-  const score = (v) =>
-    (/^fr[-_]FR/i.test(v.lang) ? 2 : 0) +
-    (/premium|enhanced|forbedret|siri/i.test(v.name) ? 3 : 0) +
-    (v.localService ? 1 : 0);
-  return [...frVoices].sort((a, b) => score(b) - score(a))[0] || null;
-}
-
-function stopSpeech() {
-  if (canSpeak) speechSynthesis.cancel();
-  utterances = [];
-}
-
-function speak(lines) {
-  if (!canSpeak) {
-    toast('Denne nettleseren støtter ikke opplesning.');
-    return;
-  }
-  stopSpeech();
-  const voice = pickVoice();
-  const rate = state.settings.slow ? 0.6 : 0.92;
-  for (const text of lines) {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = voice ? voice.lang : 'fr-FR';
-    if (voice) u.voice = voice;
-    u.rate = rate;
-    utterances.push(u);
-    speechSynthesis.speak(u);
-  }
-}
-
-function audioControls(getLines) {
-  const slow = h('button', {
-    class: 'chip' + (state.settings.slow ? ' on' : ''),
-    type: 'button',
-    'aria-pressed': String(state.settings.slow),
-    onclick: () => {
-      state.settings.slow = !state.settings.slow;
-      save();
-      slow.classList.toggle('on', state.settings.slow);
-      slow.setAttribute('aria-pressed', String(state.settings.slow));
-      speak(getLines());
-    },
-  }, 'Sakte');
-  return h('div', { class: 'audio' },
-    h('button', { class: 'btn round', type: 'button', 'aria-label': 'Les opp på fransk', onclick: () => speak(getLines()) }, icon('speaker')),
-    slow
-  );
-}
-
 /* ---------- Øving ---------- */
 
 let session = null;
@@ -671,6 +603,7 @@ function viewNew() {
 }
 
 function viewSong(song) {
+  const s = state.settings;
   const p = songProgress(song);
   const status = busy.get(song.id);
   const pending = pendingKeys(song).length;
@@ -681,7 +614,7 @@ function viewSong(song) {
   if (status) {
     banner = h('div', { class: 'banner' },
       h('strong', null, 'Oversetter …'),
-      h('span', null, `${status.done} av ${status.total} deler ferdig. Du kan begynne å øve på det som er klart.`),
+      h('span', null, `${status.done} av ${status.total} deler ferdig.`),
       progressBar(Math.round((100 * status.done) / status.total))
     );
   } else if (pending) {
@@ -692,63 +625,71 @@ function viewSong(song) {
     );
   }
 
-  const verses = song.verses.map((verse, vi) => {
-    const ready = verse.keys.some((k) => isReady(song.items[k]));
-    return h('section', { class: 'verse' },
+  // Tekstarket: fransk og oversettelse linje for linje. Side om side på bred skjerm,
+  // under hverandre på smal.
+  const sheet = h('div', { class: 'sheet' + (s.showTr ? '' : ' hide-tr') },
+    song.verses.map((verse, vi) => h('section', { class: 'verse' },
       h('div', { class: 'verse-head' },
         h('h3', null, verseName(song, vi)),
-        h('button', {
-          class: 'iconbtn small', type: 'button', 'aria-label': `Les opp ${verseName(song, vi)}`,
-          onclick: () => speak(verse.keys.map((k) => song.items[k].fr)),
-        }, icon('speaker'))
+        verse.keys.some((k) => isReady(song.items[k])) && h('button', {
+          class: 'linkbtn small', type: 'button', onclick: () => startPractice(song, 'line', vi),
+        }, 'Spørsmål')
       ),
-      h('div', { class: 'lines' }, verse.keys.map((key) => {
+      verse.keys.map((key) => {
         const it = song.items[key];
-        const level = Math.min(streak(song, key), MASTERED);
-        const tr = h('span', { class: 'line-tr', hidden: true }, it.skip ? '–' : it.tr || 'Ikke oversatt ennå');
-        return h('button', {
-          class: 'line', type: 'button',
-          onclick: () => { tr.hidden = !tr.hidden; },
-        },
-          h('span', { class: `dot l${isReady(it) ? level : 'x'}` }),
-          h('span', { class: 'line-text' }, h('span', { class: 'line-fr', lang: 'fr' }, it.fr), tr)
-        );
-      })),
-      ready && h('div', { class: 'verse-actions' },
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => startPractice(song, 'line', vi) }, 'Øv linjene'),
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => startPractice(song, 'verse', vi) }, 'Øv hele verset')
-      )
-    );
-  });
+        const pair = h('div', { class: 'pair', onclick: () => pair.classList.toggle('peek') },
+          h('span', { class: 'pair-fr', lang: 'fr' }, it.fr),
+          h('span', { class: 'pair-tr' }, it.skip ? '' : it.tr || '…'));
+        return pair;
+      })
+    ))
+  );
 
-  return h('main', { class: 'view' },
+  const hint = h('p', { class: 'hint', hidden: s.showTr }, 'Trykk på en linje for å se oversettelsen av den.');
+  const toggle = h('button', {
+    class: 'chip' + (s.showTr ? ' on' : ''), type: 'button', 'aria-pressed': String(s.showTr),
+    onclick: () => {
+      s.showTr = !s.showTr;
+      save();
+      toggle.classList.toggle('on', s.showTr);
+      toggle.setAttribute('aria-pressed', String(s.showTr));
+      sheet.classList.toggle('hide-tr', !s.showTr);
+      sheet.querySelectorAll('.peek').forEach((el) => el.classList.remove('peek'));
+      hint.hidden = s.showTr;
+    },
+  }, 'Oversettelse');
+
+  return h('main', { class: 'view reading' },
     topbar('', '/'),
     h('div', { class: 'song-head' },
       h('h1', { class: 'title' }, song.title),
       h('p', { class: 'artist' }, song.artist || 'Ukjent artist'),
-      h('a', {
-        class: 'btn ghost small spotify', target: '_blank', rel: 'noopener',
-        href: 'https://open.spotify.com/search/' + encodeURIComponent(query),
-      }, icon('note'), 'Åpne i Spotify'),
-      canPractice && h('div', { class: 'song-progress' },
-        progressBar(p.pct), h('span', null, `${p.learned} av ${p.total} linjer lært`))
+      h('div', { class: 'row' },
+        h('a', {
+          class: 'btn ghost small', target: '_blank', rel: 'noopener',
+          href: 'https://open.spotify.com/search/' + encodeURIComponent(query),
+        }, icon('note'), 'Åpne i Spotify'),
+        toggle
+      )
     ),
     banner,
-    h('div', { class: 'cta' },
-      h('button', { class: 'btn primary', type: 'button', disabled: !canPractice, onclick: () => startPractice(song, 'line') }, 'Øv linjer'),
-      h('button', { class: 'btn ghost', type: 'button', disabled: !canPractice, onclick: () => startPractice(song, 'verse') }, 'Øv vers')
-    ),
-    h('p', { class: 'hint' }, 'Trykk på en linje for å se oversettelsen.'),
-    verses,
-    h('button', {
-      class: 'linkbtn danger', type: 'button',
-      onclick: () => {
-        if (!confirm(`Slette «${song.title}» og fremgangen din på den?`)) return;
-        state.songs = state.songs.filter((s) => s.id !== song.id);
-        save();
-        go('/');
-      },
-    }, 'Slett sangen')
+    hint,
+    sheet,
+    h('section', { class: 'after' },
+      h('p', { class: 'eyebrow' }, 'Etter lyttingen'),
+      canPractice && h('p', { class: 'hint' }, `${p.learned} av ${p.total} linjer lært så langt.`),
+      h('button', { class: 'btn primary wide', type: 'button', disabled: !canPractice, onclick: () => startPractice(song, 'line') }, 'Gå til spørsmål'),
+      h('button', { class: 'btn ghost wide', type: 'button', disabled: !canPractice, onclick: () => startPractice(song, 'verse') }, 'Spørsmål om hele vers'),
+      h('button', {
+        class: 'linkbtn danger', type: 'button',
+        onclick: () => {
+          if (!confirm(`Slette «${song.title}» og fremgangen din på den?`)) return;
+          state.songs = state.songs.filter((x) => x.id !== song.id);
+          save();
+          go('/');
+        },
+      }, 'Slett sangen')
+    )
   );
 }
 
@@ -827,8 +768,7 @@ function viewPractice() {
     ),
     h('section', { class: 'card-fr' },
       h('p', { class: 'eyebrow' }, isVerse ? verseName(song, q.vi) : q.retry ? 'En gang til' : 'Hva betyr linjen?'),
-      h('div', { class: 'fr' + (isVerse ? ' verse-fr' : ''), lang: 'fr' }, frLines.map((line) => h('p', null, line))),
-      audioControls(() => frLines)
+      h('div', { class: 'fr' + (isVerse ? ' verse-fr' : ''), lang: 'fr' }, frLines.map((line) => h('p', null, line)))
     ),
     isVerse && h('p', { class: 'hint' }, 'Hvilken oversettelse stemmer for hele verset?'),
     h('div', { class: 'options' }, options),
@@ -867,12 +807,6 @@ function viewSettings() {
     btn.disabled = false;
   }
 
-  if (canSpeak && !frVoices.length) loadVoices();
-  const voiceSelect = h('select', { onchange: (e) => { s.voice = e.target.value; save(); } },
-    h('option', { value: '' }, 'Automatisk (beste franske stemme)'),
-    frVoices.map((v) => h('option', { value: v.voiceURI, selected: v.voiceURI === s.voice }, `${v.name} (${v.lang})`))
-  );
-
   return h('main', { class: 'view' },
     topbar('Innstillinger', '/'),
     h('div', { class: 'form' },
@@ -892,14 +826,6 @@ function viewSettings() {
         h('select', { onchange: (e) => { s.lang = e.target.value; save(); } },
           Object.entries(LANGS).map(([code, lang]) => h('option', { value: code, selected: code === s.lang }, lang.label)))),
 
-      h('label', { class: 'field' }, h('span', null, 'Fransk stemme'), voiceSelect),
-      h('label', { class: 'check' },
-        h('input', { type: 'checkbox', checked: s.slow, onchange: (e) => { s.slow = e.target.checked; save(); } }),
-        h('span', null, 'Les saktere')),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => speak(['Bonjour ! On chante ensemble ?']) }, icon('speaker'), 'Test stemmen')),
-      !canSpeak && h('p', { class: 'hint' }, 'Denne nettleseren støtter ikke opplesning.'),
-
       h('button', {
         class: 'linkbtn danger', type: 'button',
         onclick: () => {
@@ -916,7 +842,6 @@ function viewSettings() {
 /* ---------- Ruting ---------- */
 
 function render(keepScroll) {
-  if (keepScroll !== true) stopSpeech();
   const [, page, id] = (location.hash.slice(1) || '/').split('/');
   const song = page === 'song' ? findSong(id) : null;
   let view;

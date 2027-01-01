@@ -4,9 +4,8 @@ En liten mobil-nettapp (PWA) for å lære fransk gjennom sanger du liker.
 
 - Lim inn en fransk sangtekst med tittel og artist.
 - Claude deler den opp og lager oversettelse, flervalg og korte forklaringer for hver linje.
-- Øv på én linje om gangen eller et helt vers.
-- Hør linjen eller verset lest opp på fransk, i vanlig eller sakte tempo.
-- Åpne låta i Spotify.
+- Les teksten og oversettelsen side om side mens du hører låta i Spotify.
+- Gå videre til spørsmål etterpå: én linje om gangen eller et helt vers.
 - Sanger og fremgang lagres bare lokalt på telefonen.
 
 ## Filer
@@ -15,7 +14,7 @@ En liten mobil-nettapp (PWA) for å lære fransk gjennom sanger du liker.
 | --- | --- |
 | `index.html` | Skallet |
 | `style.css` | Utseende (mørk modus, mobil først) |
-| `app.js` | All logikk: lagring, kall til Claude, øving, opplesning |
+| `app.js` | All logikk: lagring, kall til Claude, lesevisning, spørsmål |
 | `sw.js` | Service worker som gjør at appen åpner uten nett |
 | `manifest.webmanifest`, `icons/` | Det som trengs for å legge appen på hjemskjermen |
 
