@@ -2,7 +2,7 @@
 
 En liten mobil-nettapp (PWA) for å lære fransk gjennom sanger du liker.
 
-- Lim inn en fransk sangtekst med tittel og artist.
+- Skriv inn tittel og artist, og hent teksten automatisk fra [LRCLIB](https://lrclib.net) – eller lim den inn selv.
 - Claude deler den opp og lager oversettelse, flervalg og korte forklaringer for hver linje.
 - Les teksten og oversettelsen side om side mens du hører låta i Spotify.
 - Gå videre til spørsmål etterpå: én linje om gangen eller et helt vers.

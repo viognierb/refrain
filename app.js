@@ -6,6 +6,7 @@
 const STORE_KEY = 'refrain.v1';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
+const LYRICS_API = 'https://lrclib.net/api/search'; // åpen, brukerdrevet tekstdatabase
 const MODELS = [
   { id: 'claude-opus-5-6', label: 'Claude Opus 5.6 – best kvalitet', fallback: true },
   { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6 – rimeligere', fallback: true },
@@ -523,7 +524,7 @@ function viewHome() {
     songs.length === 0
       ? h('div', { class: 'empty' },
           h('p', { class: 'empty-fr' }, 'On chante ?'),
-          h('p', null, 'Lim inn teksten til en fransk sang du liker, så blir den til øvelser.')
+          h('p', null, 'Legg inn en fransk sang du liker, så blir den til øvelser.')
         )
       : h('ul', { class: 'songs' }, songs.map((song) => {
           const p = songProgress(song);
@@ -542,7 +543,44 @@ function viewHome() {
   );
 }
 
-let draft = { title: '', artist: '', lyrics: '', lang: null };
+const emptyDraft = () => ({ title: '', artist: '', lyrics: '', lang: null, hits: null, searching: false, note: '' });
+let draft = emptyDraft();
+
+// Slår opp sangteksten i LRCLIB. Gir opptil seks ulike versjoner å velge mellom.
+async function searchLyrics(title, artist) {
+  const run = async (params) => {
+    let res;
+    try {
+      res = await fetch(`${LYRICS_API}?${new URLSearchParams(params)}`);
+    } catch {
+      throw new Error('Fikk ikke kontakt med tekstdatabasen. Lim inn teksten selv nedenfor.');
+    }
+    if (!res.ok) throw new Error(`Tekstdatabasen svarte med en feil (${res.status}). Lim inn teksten selv nedenfor.`);
+    const list = await res.json();
+    return Array.isArray(list) ? list : [];
+  };
+  let found = await run(artist ? { track_name: title, artist_name: artist } : { q: title });
+  if (!found.length && artist) found = await run({ q: `${title} ${artist}` });
+
+  const seen = new Set();
+  const hits = [];
+  for (const rec of found) {
+    const lyrics = typeof rec.plainLyrics === 'string' ? rec.plainLyrics.trim() : '';
+    const key = lyrics.replace(/\s+/g, ' ').toLowerCase();
+    if (!lyrics || rec.instrumental || seen.has(key)) continue;
+    seen.add(key);
+    hits.push({
+      title: rec.trackName || rec.name || title,
+      artist: rec.artistName || artist,
+      album: rec.albumName || '',
+      duration: Number(rec.duration) || 0,
+      lyrics,
+    });
+  }
+  // Treff der artistnavnet stemmer helt med det du skrev, kommer først.
+  const exact = (hit) => (artist && hit.artist.toLowerCase() === artist.toLowerCase() ? 0 : 1);
+  return hits.sort((x, y) => exact(x) - exact(y)).slice(0, 6);
+}
 
 function viewNew() {
   if (!draft.lang) draft.lang = state.settings.lang;
@@ -556,6 +594,42 @@ function viewNew() {
   };
   updateCount();
 
+  const redraw = () => { if (location.hash === '#/new') render(true); };
+
+  async function lookup() {
+    const title = draft.title.trim();
+    if (!title) return toast('Skriv inn tittelen først.');
+    Object.assign(draft, { hits: null, note: '', searching: true });
+    redraw();
+    try {
+      draft.hits = await searchLyrics(title, draft.artist.trim());
+      if (!draft.hits.length) draft.note = 'Fant ingen tekst til denne sangen. Lim den inn selv nedenfor.';
+    } catch (err) {
+      draft.note = err.message;
+    }
+    draft.searching = false;
+    redraw();
+  }
+
+  function pick(hit) {
+    // Behold tittelen slik du skrev den; databasens navn kan være rotete.
+    Object.assign(draft, {
+      artist: draft.artist.trim() || hit.artist, lyrics: hit.lyrics,
+      hits: null, note: 'Teksten er hentet. Se over den før du går videre.',
+    });
+    redraw();
+  }
+
+  const hitList = draft.hits && draft.hits.length > 0 && h('ul', { class: 'hits' }, draft.hits.map((hit) => {
+    const lines = parseLyrics(hit.lyrics).reduce((n, v) => n + v.lines.length, 0);
+    const time = hit.duration ? `${Math.floor(hit.duration / 60)}:${String(Math.round(hit.duration % 60)).padStart(2, '0')}` : '';
+    return h('li', null,
+      h('button', { class: 'hit', type: 'button', onclick: () => pick(hit) },
+        h('span', { class: 'hit-title' }, `${hit.title} – ${hit.artist}`),
+        h('span', { class: 'hit-meta' }, [hit.album, time, `${lines} linjer`].filter(Boolean).join(' · '))
+      ));
+  }));
+
   const langButtons = Object.entries(LANGS).map(([code, lang]) =>
     h('button', {
       class: 'seg' + (draft.lang === code ? ' on' : ''),
@@ -568,7 +642,7 @@ function viewNew() {
     event.preventDefault();
     const title = draft.title.trim();
     if (!title) return toast('Gi sangen en tittel.');
-    if (!parseLyrics(draft.lyrics).length) return toast('Lim inn sangteksten først.');
+    if (!parseLyrics(draft.lyrics).length) return toast('Hent eller lim inn sangteksten først.');
     if (!state.settings.apiKey) {
       toast('Legg inn API-nøkkelen i innstillingene først. Teksten din blir stående her.');
       return go('/settings');
@@ -576,7 +650,7 @@ function viewNew() {
     const song = createSong({ title, artist: draft.artist.trim(), lyrics: draft.lyrics, lang: draft.lang });
     state.songs.push(song);
     save();
-    draft = { title: '', artist: '', lyrics: '', lang: null };
+    draft = emptyDraft();
     go(`/song/${song.id}`);
     translateSong(song);
   }
@@ -588,10 +662,15 @@ function viewNew() {
         h('input', { type: 'text', value: draft.title, autocomplete: 'off', enterkeyhint: 'next', oninput: (e) => { draft.title = e.target.value; } })),
       h('label', { class: 'field' }, h('span', null, 'Artist'),
         h('input', { type: 'text', value: draft.artist, autocomplete: 'off', enterkeyhint: 'next', oninput: (e) => { draft.artist = e.target.value; } })),
+      h('button', { class: 'btn ghost', type: 'button', disabled: draft.searching, onclick: lookup },
+        draft.searching ? 'Leter …' : 'Hent teksten automatisk'),
+      hitList && h('p', { class: 'hint' }, 'Velg versjonen som stemmer:'),
+      hitList,
+      draft.note && h('p', { class: 'hint' }, draft.note),
       h('label', { class: 'field' }, h('span', null, 'Sangtekst på fransk'),
         h('textarea', {
           rows: 12, value: draft.lyrics, lang: 'fr', spellcheck: 'false', autocapitalize: 'sentences',
-          placeholder: 'Lim inn teksten her …',
+          placeholder: '… eller lim inn teksten her',
           oninput: (e) => { draft.lyrics = e.target.value; updateCount(); },
         })),
       count,
